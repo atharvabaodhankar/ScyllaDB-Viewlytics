@@ -7,13 +7,25 @@ app.use(express.json());
 // connect to ScyllaDB (service name = scylla)
 const client = new cassandra.Client({
   contactPoints: ["scylla"],
-  localDataCenter: "datacenter1",
-  keyspace: "demo"
+  localDataCenter: "datacenter1"
 });
 
 // retry logic (important)
 async function initDB(retries = 10) {
   try {
+    // 1. Create keyspace first
+    await client.execute(`
+      CREATE KEYSPACE IF NOT EXISTS demo
+      WITH replication = {
+        'class': 'SimpleStrategy',
+        'replication_factor': 1
+      }
+    `);
+
+    // 2. Switch to keyspace
+    await client.execute(`USE demo`);
+
+    // 3. Create table
     await client.execute(`
       CREATE TABLE IF NOT EXISTS page_views_by_day (
         page_id TEXT,
@@ -22,7 +34,8 @@ async function initDB(retries = 10) {
         PRIMARY KEY (page_id, date)
       )
     `);
-    console.log("Connected to ScyllaDB");
+
+    console.log("Connected to ScyllaDB and initialized schema");
   } catch (err) {
     console.log("ScyllaDB not ready, retrying...", retries);
     if (retries === 0) throw err;
@@ -30,6 +43,7 @@ async function initDB(retries = 10) {
     return initDB(retries - 1);
   }
 }
+
 
 initDB();
 
