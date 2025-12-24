@@ -4,6 +4,13 @@ const cassandra = require("cassandra-driver");
 const app = express();
 app.use(express.json());
 
+function getCurrentMinute() {
+  const now = new Date();
+  now.setSeconds(0, 0);
+  return now.toISOString();
+}
+
+
 // connect to ScyllaDB (service name = scylla)
 const client = new cassandra.Client({
   contactPoints: ["scylla"],
@@ -50,6 +57,52 @@ initDB();
 function getTodayDate() {
   return new Date().toISOString().split("T")[0];
 }
+
+const RATE_LIMIT = 5;
+
+app.get("/protected", async (req, res) => {
+  try {
+    const { userId } = req.query;
+
+    if (!userId) {
+      return res.status(400).json({ error: "userId is required" });
+    }
+
+    const minute = getCurrentMinute();
+
+    // increment counter
+    await client.execute(
+      "UPDATE rate_limit_by_user SET count = count + 1 WHERE user_id = ? AND minute = ?",
+      [userId, minute],
+      { prepare: true }
+    );
+
+    // read counter
+    const result = await client.execute(
+      "SELECT count FROM rate_limit_by_user WHERE user_id = ? AND minute = ?",
+      [userId, minute],
+      { prepare: true }
+    );
+
+    const count = Number(result.rows[0]?.count || 0);
+
+    if (count > RATE_LIMIT) {
+      return res.status(429).json({
+        error: "Rate limit exceeded"
+      });
+    }
+
+    res.json({
+      message: "Request allowed",
+      count
+    });
+
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: "Rate limiter error" });
+  }
+});
+
 
 // track page view
 app.post("/track/:pageId", async (req, res) => {
